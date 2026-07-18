@@ -1,0 +1,18 @@
+{
+  "name": "commuteshare",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Enterprise Carpooling Platform — multi-tenant ride sharing with intelligent matching, live tracking, chat, Razorpay payments and sustainability analytics.",
+  "scripts": {
+    "install:all": "npm --prefix server install && npm --prefix client install",
+    "db:setup": "npm --prefix server run prisma:generate && npm --prefix server run db:push && npm --prefix server run seed",
+    "seed": "npm --prefix server run seed",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "dev": "concurrently -n api,web -c green,cyan \"npm:dev:server\" \"npm:dev:client\"",
+    "build": "npm --prefix client run build"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  }
+}

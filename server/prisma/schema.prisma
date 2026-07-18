@@ -1,0 +1,278 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────── Enums ───────────────────────────
+
+enum Role {
+  COMPANY_ADMIN
+  EMPLOYEE
+}
+
+enum RideStatus {
+  OPEN
+  FULL
+  STARTED
+  COMPLETED
+  CANCELLED
+}
+
+enum BookingStatus {
+  CONFIRMED
+  CANCELLED
+  COMPLETED
+}
+
+// Trip state machine (enforced server-side)
+enum TripStatus {
+  RIDE_BOOKED
+  TRIP_STARTED
+  TRIP_IN_PROGRESS
+  TRIP_COMPLETED
+  PAYMENT_PENDING
+  PAYMENT_COMPLETED
+}
+
+enum FuelType {
+  PETROL
+  DIESEL
+  CNG
+  EV
+  HYBRID
+}
+
+enum VehicleType {
+  BIKE
+  CAR
+  AUTO
+  TAXI
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  UPI
+  WALLET
+}
+
+enum PaymentStatus {
+  CREATED
+  PENDING
+  PAID
+  FAILED
+}
+
+enum TxnType {
+  CREDIT
+  DEBIT
+}
+
+// ─────────────────────────── Models ───────────────────────────
+
+model Organization {
+  id        String   @id @default(cuid())
+  name      String
+  domain    String   @unique
+  // settings: { fuel_cost_per_litre, cost_per_km, currency, co2_per_litre }
+  settings  Json
+  createdAt DateTime @default(now())
+
+  users    User[]
+  vehicles Vehicle[]
+  rides    Ride[]
+}
+
+model User {
+  id            String   @id @default(cuid())
+  orgId         String
+  name          String
+  email         String
+  passwordHash  String
+  phone         String?
+  role          Role     @default(EMPLOYEE)
+  profilePhoto  String?
+  createdAt     DateTime @default(now())
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  vehicles       Vehicle[]
+  savedPlaces    SavedPlace[]
+  offeredRides   Ride[]         @relation("DriverRides")
+  bookings       Booking[]
+  wallet         Wallet?
+  sentMessages   Message[]
+
+  @@unique([orgId, email])
+  @@index([orgId])
+}
+
+model Vehicle {
+  id                 String   @id @default(cuid())
+  orgId              String
+  ownerUserId        String
+  model              String
+  registrationNumber String
+  type               VehicleType @default(CAR)
+  seatingCapacity    Int
+  fuelType           FuelType @default(PETROL)
+  mileageKmpl        Float    @default(15)
+  active             Boolean  @default(true)
+  createdAt          DateTime @default(now())
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  owner        User         @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  rides        Ride[]
+
+  @@index([orgId])
+  @@index([ownerUserId])
+}
+
+model SavedPlace {
+  id      String @id @default(cuid())
+  userId  String
+  label   String // Home / Office / custom
+  address String
+  lat     Float
+  lng     Float
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Ride {
+  id             String     @id @default(cuid())
+  orgId          String
+  driverUserId   String
+  vehicleId      String
+  originAddr     String
+  originLat      Float
+  originLng      Float
+  destAddr       String
+  destLat        Float
+  destLng        Float
+  routePolyline  String     // encoded polyline from OSRM
+  routeDistanceM Float      @default(0)
+  routeDurationS Float      @default(0)
+  departureTime  DateTime
+  totalSeats     Int
+  availableSeats Int
+  farePerSeat    Float
+  isRecurring    Boolean    @default(false)
+  recurrenceRule String?
+  status         RideStatus @default(OPEN)
+  createdAt      DateTime   @default(now())
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  driver       User         @relation("DriverRides", fields: [driverUserId], references: [id], onDelete: Cascade)
+  vehicle      Vehicle      @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  bookings     Booking[]
+  trip         Trip?
+
+  @@index([orgId])
+  @@index([driverUserId])
+  @@index([status])
+}
+
+model Booking {
+  id                String        @id @default(cuid())
+  rideId            String
+  passengerUserId   String
+  seatsBooked       Int
+  pickupAddr        String
+  pickupLat         Float
+  pickupLng         Float
+  dropAddr          String
+  dropLat           Float
+  dropLng           Float
+  fareAmount        Float
+  status            BookingStatus @default(CONFIRMED)
+  createdAt         DateTime      @default(now())
+
+  ride      Ride     @relation(fields: [rideId], references: [id], onDelete: Cascade)
+  passenger User     @relation(fields: [passengerUserId], references: [id], onDelete: Cascade)
+  payment   Payment?
+
+  @@index([rideId])
+  @@index([passengerUserId])
+}
+
+model Trip {
+  id          String     @id @default(cuid())
+  rideId      String     @unique
+  status      TripStatus @default(RIDE_BOOKED)
+  startedAt   DateTime?
+  completedAt DateTime?
+  distanceKm  Float      @default(0)
+  durationMin Float      @default(0)
+  createdAt   DateTime   @default(now())
+
+  ride         Ride          @relation(fields: [rideId], references: [id], onDelete: Cascade)
+  liveLocation LiveLocation?
+  messages     Message[]
+}
+
+// Ephemeral: purged when the trip completes (privacy requirement)
+model LiveLocation {
+  tripId    String   @id
+  lat       Float
+  lng       Float
+  heading   Float    @default(0)
+  speed     Float    @default(0)
+  updatedAt DateTime @default(now())
+
+  trip Trip @relation(fields: [tripId], references: [id], onDelete: Cascade)
+}
+
+model Message {
+  id       String   @id @default(cuid())
+  tripId   String
+  senderId String
+  body     String
+  sentAt   DateTime @default(now())
+
+  trip   Trip @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  sender User @relation(fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([tripId])
+}
+
+model Wallet {
+  id      String  @id @default(cuid())
+  userId  String  @unique
+  balance Float   @default(0)
+
+  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions WalletTransaction[]
+}
+
+model WalletTransaction {
+  id        String   @id @default(cuid())
+  walletId  String
+  type      TxnType
+  amount    Float
+  ref       String
+  createdAt DateTime @default(now())
+
+  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+
+  @@index([walletId])
+}
+
+model Payment {
+  id                String        @id @default(cuid())
+  bookingId         String        @unique
+  method            PaymentMethod
+  razorpayOrderId   String?
+  razorpayPaymentId String?
+  status            PaymentStatus @default(CREATED)
+  amount            Float
+  createdAt         DateTime      @default(now())
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+}
